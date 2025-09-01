@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TKB - THPT Nguyễn Khuyến</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="theme-color" content="#111827" />
+  <style>
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <div id="app" class="min-h-screen">
+    <!-- Header -->
+    <div class="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-gray-200">
+      <div class="px-4 py-3 flex items-center justify-between">
+        <div class="text-base font-semibold">Thời khóa biểu</div>
+        <div class="flex items-center gap-2 text-xs text-gray-500">
+          <span class="hidden sm:inline">Xem theo:</span>
+          <div class="bg-gray-100 rounded-full p-1">
+            <button id="mode-class" class="px-3 py-1.5 rounded-full text-sm bg-white shadow">Lớp</button>
+            <button id="mode-teacher" class="px-3 py-1.5 rounded-full text-sm text-gray-600">Giáo viên</button>
+          </div>
+        </div>
+      </div>
+      <!-- Filters -->
+      <div class="px-4 pb-3 space-y-2">
+        <div class="flex gap-2">
+          <input id="searchBox" placeholder="Tìm lớp (vd: 10A1)" class="flex-1 rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-black" />
+          <select id="selectMain" class="w-40 rounded-xl border border-gray-300 px-2 py-2 text-sm focus:outline-none"></select>
+        </div>
+        <div id="dayChips" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"></div>
+      </div>
+    </div>
+
+    <!-- Content -->
+    <div id="content" class="p-4 space-y-5"></div>
+
+    <!-- Footer -->
+    <div class="h-14"></div>
+    <div class="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur border-t border-gray-200">
+      <div class="px-4 py-2 text-[11px] text-gray-500 flex items-center justify-between">
+        <div>Gợi ý: đặt <span class="font-medium">timetable.json</span> cùng thư mục.</div>
+        <div class="hidden sm:block">© THPT Nguyễn Khuyến · Mobile-first</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DAY_ORDER = ["Thứ 2","Thứ 3","Thứ 4","Thứ 5","Thứ 6","Thứ 7"];
+    const SHIFT_ORDER = ["Sáng","Chiều"];
+
+    const $ = (sel, parent=document) => parent.querySelector(sel);
+    const el = (tag, cls="", text="") => { const x = document.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
+    const pill = (label, active) => {
+      const b = el("button", "px-3 py-1.5 rounded-full text-sm border transition " + (active ? "bg-black text-white border-black" : "bg-white text-gray-700 border-gray-300"));
+      b.textContent = label; return b;
+    };
+
+    function normalize(s){ return (s||"").toString().toLowerCase().normalize("NFD").replace(/\\p{Diacritic}/gu, "").trim(); }
+    function dedupeSorted(list){ return Array.from(new Set(list)).sort((a,b)=>a.localeCompare(b,"vi")); }
+
+    function groupByDayShift(rows){
+      const acc = {};
+      for(const r of rows){
+        const wd = r.weekday || "";
+        const sh = r.shift || "";
+        acc[wd] = acc[wd] || {};
+        acc[wd][sh] = acc[wd][sh] || [];
+        acc[wd][sh].push(r);
+      }
+      for(const wd of Object.keys(acc)){
+        for(const sh of Object.keys(acc[wd])){
+          acc[wd][sh].sort((a,b)=>(a.period??0)-(b.period??0));
+        }
+      }
+      return acc;
+    }
+
+    function renderEmpty(title, hint){
+      const card = el("div","bg-white rounded-2xl shadow-sm border border-gray-200 p-6 text-center text-gray-500");
+      const t = el("div","text-base font-medium",title); card.appendChild(t);
+      if(hint){ card.appendChild(el("div","text-sm mt-1",hint)); }
+      return card;
+    }
+
+    function renderPeriodRow(rec){
+      const row = el("div","flex items-start justify-between py-2");
+      const left = el("div","text-sm");
+      left.appendChild(el("div","font-medium leading-5",`Tiết ${rec.period ?? "-"} — ${rec.subject || "(Môn)"}`));
+      const gv = rec.teacher || "(GV)";
+      const roomTxt = rec.room ? `• Phòng ${rec.room}` : "";
+      left.appendChild(el("div","text-gray-500 text-xs mt-0.5",`${gv} ${roomTxt}`));
+      const right = el("div","text-xs text-gray-400", rec.day_code || "");
+      row.append(left, right);
+      return row;
+    }
+
+    function renderDayGroup(weekday, bucket){
+      const wrap = el("div","space-y-3");
+      const head = el("div","text-xs font-medium text-gray-500 tracking-wide uppercase mb-2", weekday);
+      wrap.appendChild(head);
+      const morning = bucket["Sáng"] || [];
+      const afternoon = bucket["Chiều"] || [];
+
+      if(morning.length){
+        const card = el("div","bg-white rounded-2xl shadow-sm border border-gray-200 p-4");
+        card.appendChild(el("div","text-sm font-semibold mb-1","Sáng"));
+        const list = el("div","divide-y divide-gray-100");
+        morning.forEach((r)=> list.appendChild(renderPeriodRow(r)));
+        card.appendChild(list); wrap.appendChild(card);
+      }
+      if(afternoon.length){
+        const card = el("div","bg-white rounded-2xl shadow-sm border border-gray-200 p-4");
+        card.appendChild(el("div","text-sm font-semibold mb-1","Chiều"));
+        const list = el("div","divide-y divide-gray-100");
+        afternoon.forEach((r)=> list.appendChild(renderPeriodRow(r)));
+        card.appendChild(list); wrap.appendChild(card);
+      }
+      if(!morning.length && !afternoon.length){
+        wrap.appendChild(renderEmpty("Không có tiết"));
+      }
+      return wrap;
+    }
+
+    let DATA = [];
+    let MODE = "class"; // class | teacher
+    let SELECTED = "";
+    let QUERY = "";
+    let DAY_FILTER = "Tất cả";
+    let CLASSES = [];
+    let TEACHERS = [];
+
+    function rebuildOptions(){
+      const list = MODE === "class" ? CLASSES : TEACHERS;
+      const q = normalize(QUERY);
+      const filtered = q ? list.filter(v=>normalize(v).includes(q)) : list;
+      const sel = $("#selectMain");
+      sel.innerHTML = "";
+      filtered.forEach(v=>{
+        const o = el("option","",v); o.value = v; sel.appendChild(o);
+      });
+      if(!SELECTED || !filtered.includes(SELECTED)){
+        SELECTED = filtered[0] || "";
+      }
+      sel.value = SELECTED;
+      $("#searchBox").placeholder = MODE === "class" ? "Tìm lớp (vd: 10A1)" : "Tìm giáo viên (vd: C. Trang)";
+    }
+
+    function rebuildDayChips(){
+      const cont = $("#dayChips");
+      cont.innerHTML = "";
+      const all = pill("Tất cả", DAY_FILTER==="Tất cả");
+      all.onclick = ()=>{ DAY_FILTER = "Tất cả"; rebuildContent(); rebuildDayChips(); };
+      cont.appendChild(all);
+      DAY_ORDER.forEach(d=>{
+        const b = pill(d, DAY_FILTER===d);
+        b.onclick = ()=>{ DAY_FILTER = d; rebuildContent(); rebuildDayChips(); };
+        cont.appendChild(b);
+      });
+    }
+
+    function rebuildContent(){
+      const content = $("#content");
+      content.innerHTML = "";
+      if(!DATA.length){
+        content.appendChild(renderEmpty("Đang tải dữ liệu..."));
+        return;
+      }
+      if(!SELECTED){
+        content.appendChild(renderEmpty("Không có mục để hiển thị"));
+        return;
+      }
+      const base = DATA.filter(r => (MODE === "class" ? r.class === SELECTED : r.teacher === SELECTED));
+      const rows = DAY_FILTER === "Tất cả" ? base : base.filter(r=> r.weekday === DAY_FILTER);
+      const grouped = groupByDayShift(rows);
+      const keys = Object.keys(grouped).sort((a,b)=> DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
+
+      // Section header
+      const sec = el("div","px-4 pt-2 pb-1");
+      const title = MODE === "class" ? `Lớp: ${SELECTED}` : `Giáo viên: ${SELECTED}`;
+      const subtitle = DAY_FILTER === "Tất cả" ? "Hiển thị Thứ 2 → Thứ 7" : `Lọc theo ${DAY_FILTER}`;
+      sec.appendChild(el("h2","text-lg font-semibold", title));
+      sec.appendChild(el("p","text-xs text-gray-500 mt-1", subtitle));
+      content.appendChild(sec);
+
+      if(keys.length === 0){
+        content.appendChild(renderEmpty("Không có thời khóa biểu phù hợp"));
+      } else {
+        keys.forEach(k => content.appendChild(renderDayGroup(k, grouped[k])));
+      }
+    }
+
+    function setMode(newMode){
+      MODE = newMode;
+      $("#mode-class").className = "px-3 py-1.5 rounded-full text-sm " + (MODE==="class" ? "bg-white shadow" : "text-gray-600");
+      $("#mode-teacher").className = "px-3 py-1.5 rounded-full text-sm " + (MODE==="teacher" ? "bg-white shadow" : "text-gray-600");
+      QUERY = "";
+      $("#searchBox").value = "";
+      rebuildOptions(); rebuildContent();
+    }
+
+    async function boot(){
+      // Cho phép nhúng trước window.TIMETABLE_DATA, nếu không có thì fetch timetable.json
+      if(Array.isArray(window.TIMETABLE_DATA)){
+        DATA = window.TIMETABLE_DATA;
+      } else {
+        try {
+          const res = await fetch("timetable.json", { cache: "no-store" });
+          if(!res.ok) throw new Error("Không tìm thấy timetable.json");
+          DATA = await res.json();
+        } catch(err){
+          $("#content").appendChild(renderEmpty("Chưa tìm thấy dữ liệu (timetable.json)", "Đặt timetable.json cùng thư mục hoặc nhúng window.TIMETABLE_DATA trong HTML."));
+          return;
+        }
+      }
+      CLASSES = dedupeSorted(DATA.map(r=>r.class).filter(Boolean));
+      TEACHERS = dedupeSorted(DATA.map(r=>r.teacher).filter(Boolean));
+      SELECTED = CLASSES[0] || TEACHERS[0] || "";
+
+      rebuildOptions();
+      rebuildDayChips();
+      rebuildContent();
+
+      // Events
+      $("#mode-class").onclick = ()=> setMode("class");
+      $("#mode-teacher").onclick = ()=> setMode("teacher");
+      $("#selectMain").onchange = (e)=>{ SELECTED = e.target.value; rebuildContent(); };
+      $("#searchBox").oninput = (e)=>{ QUERY = e.target.value; rebuildOptions(); };
+    }
+
+    boot();
+  </script>
+</body>
+</html>
